@@ -377,6 +377,13 @@
       "toRepositories": [
         "RoBIM-tech/RoBIM-Revit-ParameterBulkEdit"
       ]
+    },
+    {
+      "fromRepository": "RoBIM-tech/RoBIM-Revit-McpMEP",
+      "packageId": "robim-mcp-mep",
+      "toRepositories": [
+        "RoBIM-tech/RoBIM-Revit-Mcp"
+      ]
     }
   ]
 }

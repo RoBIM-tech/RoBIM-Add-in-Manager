@@ -136,6 +136,17 @@ public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? require
         var entries = Registered().Where(x => !x.Repository.Equals(repository.Repository, StringComparison.OrdinalIgnoreCase)).Append(repository).ToArray();
         var temp = FilePath + "." + Guid.NewGuid().ToString("N"); File.WriteAllText(temp, JsonSerializer.Serialize(entries, Json)); File.Move(temp, FilePath, true);
     }
+    public bool Unregister(string repository)
+    {
+        if (string.IsNullOrWhiteSpace(repository)) return false;
+        var canonical = RepositoryOwnership.Canonical(repository);
+        var current = Registered().ToArray();
+        var filtered = current.Where(x => !RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (filtered.Length == current.Length) return false;
+        Directory.CreateDirectory(paths.Data);
+        var temp = FilePath + "." + Guid.NewGuid().ToString("N"); File.WriteAllText(temp, JsonSerializer.Serialize(filtered, Json)); File.Move(temp, FilePath, true);
+        return true;
+    }
     public async Task<CatalogResult> Discover()
     {
         var repos = new Dictionary<string, ExtensionRepository>(StringComparer.OrdinalIgnoreCase);

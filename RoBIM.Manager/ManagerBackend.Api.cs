@@ -339,6 +339,19 @@ public sealed partial class ManagerBackend
     internal void OpenLoaderFolderFromModern(ToolSpec tool) => OpenFolder(paths.Target(tool));
     internal void OpenLoaderRepoFromModern(ToolSpec tool) => OpenUrl("https://github.com/" + tool.Repository);
 
+    internal async Task UnregisterCardRepositoryFromModernAsync(ButtonCard card)
+    {
+        if (card.Selected || !card.Owner.Status.Tool.CustomPackage) return;
+        var repo = card.Owner.Status.Tool.Repository;
+        if (!Confirm($"'{card.Title}' ({repo}) 항목을 도구 목록에서 삭제합니까?\n(로컬에 저장된 확장 저장소 등록만 삭제됩니다.)")) return;
+        await Run("목록에서 삭제", async () =>
+        {
+            await Task.Run(() => new ExtensionCatalog(paths).Unregister(repo));
+            await RefreshExtensionCatalog();
+        }, requiresAccess: false);
+        BackendChanged?.Invoke();
+    }
+
     private static string? ResolveManagementIcon(string fileName, string? cadRoot = null)
     {
         if (!string.IsNullOrWhiteSpace(cadRoot))
