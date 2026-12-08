@@ -49,7 +49,7 @@ Source: "{#RepoRoot}\artifacts\RoBIM-Manager\*"; DestDir: "{app}"; Flags: ignore
 Source: "Guard.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Guard.ps1"; Flags: dontcopy
 #ifndef TestBuild
-Source: "{#RepoRoot}\artifacts\RoBIM-Manager\RoBIM.Manager.exe"; DestName: "RuntimeCheck.exe"; Flags: dontcopy
+Source: "{#RepoRoot}\artifacts\RoBIM-Manager\*"; DestDir: "{tmp}\runtime-check"; Flags: dontcopy
 #endif
 
 [Icons]
@@ -104,8 +104,8 @@ var RuntimeCode: Integer; RuntimeReport: AnsiString;
 #endif
 begin
 #ifndef TestBuild
-  ExtractTemporaryFile('RuntimeCheck.exe');
-  if not Exec(ExpandConstant('{tmp}\RuntimeCheck.exe'), '--verify-setup-runtime "' + ExpandConstant('{tmp}\RoBIM-runtime-check.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, RuntimeCode) or (RuntimeCode <> 0) then begin
+  ExtractTemporaryFiles('{tmp}\runtime-check\*');
+  if not Exec(ExpandConstant('{tmp}\runtime-check\RoBIM.Manager.exe'), '--verify-setup-runtime "' + ExpandConstant('{tmp}\RoBIM-runtime-check.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, RuntimeCode) or (RuntimeCode <> 0) then begin
     LoadStringFromFile(ExpandConstant('{tmp}\RoBIM-runtime-check.txt'), RuntimeReport);
     Result := '필요한 .NET 10 x64 실행 환경을 확인하지 못했습니다. Autodesk 설치 복구 또는 Microsoft .NET 실행 환경 설치 후 다시 시도하세요.' + #13#10 + String(RuntimeReport);
     exit;

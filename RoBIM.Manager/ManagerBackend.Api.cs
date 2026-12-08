@@ -341,12 +341,20 @@ public sealed partial class ManagerBackend
 
     internal async Task UnregisterCardRepositoryFromModernAsync(ButtonCard card)
     {
-        if (card.Selected || !card.Owner.Status.Tool.CustomPackage) return;
+        if (card.Selected || (!card.Owner.Status.Tool.CustomPackage && string.IsNullOrWhiteSpace(card.ModuleId))) return;
         var repo = card.Owner.Status.Tool.Repository;
-        if (!Confirm($"'{card.Title}' ({repo}) 항목을 도구 목록에서 삭제합니까?\n(로컬에 저장된 확장 저장소 등록만 삭제됩니다.)")) return;
+        var moduleIds = string.IsNullOrWhiteSpace(card.ModuleId) ? Array.Empty<string>() : new[] { card.ModuleId };
+        if (!Confirm($"'{card.Title}' ({repo}) 항목과 로컬 캐시를 목록에서 삭제합니까?")) return;
         await Run("목록에서 삭제", async () =>
         {
-            await Task.Run(() => new ExtensionCatalog(paths).Unregister(repo));
+            await Task.Run(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(repo))
+                    new ExtensionCatalog(paths).Unregister(repo, moduleIds);
+                var native = NativeCommands();
+                foreach (var id in moduleIds)
+                    native.ForgetCachedModule(id);
+            });
             await RefreshExtensionCatalog();
         }, requiresAccess: false);
         BackendChanged?.Invoke();

@@ -168,7 +168,39 @@ public sealed class RepositoryDiscovery(ManagerPaths paths,
             }
             catch (Exception ex) { warnings.Add(result.Key + ": " + ex.Message); }
         }
-        // Preserve known entries on access failure, owner disable/remove, or repository deletion.
+        // Preserve entries on transient network/permission errors, but automatically remove
+        // repositories that were deleted (404) or renamed/moved on GitHub when not installed.
+        var bundledRepos = BundledCatalog.Read().Repositories.Select(r => r.Repository).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nativeCommands = new NativeRevitCommands(paths);
+        var installedModules = nativeCommands.Desired()?.Modules.Where(m => m.Selected.Length > 0).Select(m => m.Manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var missingCustomRepos = known.Values
+            .Where(r => !candidates.ContainsKey(r.Repository) && !bundledRepos.Contains(r.Repository))
+            .ToArray();
+        if (missingCustomRepos.Length > 0)
+        {
+            var extensionCatalog = new ExtensionCatalog(paths);
+            foreach (var stale in missingCustomRepos)
+            {
+                bool hasInstalledModule = stale.Packages.Any(p => !string.IsNullOrWhiteSpace(p.ModuleId) && installedModules.Contains(p.ModuleId));
+                if (hasInstalledModule) continue;
+                try
+                {
+                    _ = await Inspect(stale.Repository);
+                }
+                catch (RepositoryGoneException ex)
+                {
+                    known.Remove(stale.Repository);
+                    stamps.Remove(stale.Repository);
+                    extensionCatalog.Unregister(stale.Repository, stale.Packages.Select(p => p.ModuleId));
+                    warnings.Add($"{stale.Repository}: {ex.Message} (목록에서 자동 정리됨)");
+                }
+                catch (Exception)
+                {
+                    // Transient network failure or access restriction: preserve cached entry.
+                }
+            }
+        }
         var repositories = known.Values.OrderBy(r => r.Repository).ToArray();
         Save(CachePath, new RepositoryDiscoveryCache(1, repositories, stamps));
         return new(repositories, warnings.ToArray());

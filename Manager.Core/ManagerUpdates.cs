@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace RoBIM.Manager.Core;
 
-public sealed record ManagerUpdate(string Version, long AssetId, string Digest);
+public sealed record ManagerUpdate(string Version, long AssetId, string Digest, long PatchAssetId = 0, string PatchDigest = "", long PatchManifestAssetId = 0, string PatchManifestDigest = "");
+public sealed record ManagerPatchManifest(int SchemaVersion, string Version, string RuntimeVersion, Dictionary<string, string> Files);
 public sealed record ManagerUpdateRequest(string Installer, string Digest, string Directory, int ParentId, long ParentStarted);
 
 public static class ManagerUpdates
@@ -32,11 +33,30 @@ public static class ManagerUpdates
             var version = (release.GetProperty("tag_name").GetString() ?? "").TrimStart('v');
             if (!Regex.IsMatch(version, @"^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$")) continue;
             if (!ReleaseUpdates.IsNewer(current, "", new(version, prerelease ? "test" : "stable"))) continue;
-            var assets = release.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("name").GetString() == "RoBIM-Manager-Setup.exe").ToArray();
+            var allAssets = release.GetProperty("assets").EnumerateArray().ToArray();
+            var assets = allAssets.Where(a => a.GetProperty("name").GetString() == "RoBIM-Manager-Setup.exe").ToArray();
             if (assets.Length != 1) continue;
             var asset = assets[0]; var digest = asset.TryGetProperty("digest", out var d) ? d.GetString() ?? "" : "";
             if (!Regex.IsMatch(digest, "^sha256:[a-fA-F0-9]{64}$") || asset.GetProperty("id").GetInt64() <= 0) continue;
-            if (selected is null || ReleaseUpdates.IsNewer(selected.Version, "", new(version, ""))) selected = new(version, asset.GetProperty("id").GetInt64(), digest[7..].ToLowerInvariant());
+            long patchAssetId = 0, manifestAssetId = 0;
+            string patchDigest = "", manifestDigest = "";
+            var patchAsset = allAssets.FirstOrDefault(a => a.GetProperty("name").GetString() == "RoBIM-Manager-AppPatch.zip");
+            var manifestAsset = allAssets.FirstOrDefault(a => a.GetProperty("name").GetString() == "RoBIM-Manager-AppPatch.json");
+            if (patchAsset.ValueKind == JsonValueKind.Object && manifestAsset.ValueKind == JsonValueKind.Object)
+            {
+                var pd = patchAsset.TryGetProperty("digest", out var pdEl) ? pdEl.GetString() ?? "" : "";
+                var md = manifestAsset.TryGetProperty("digest", out var mdEl) ? mdEl.GetString() ?? "" : "";
+                if (Regex.IsMatch(pd, "^sha256:[a-fA-F0-9]{64}$") && patchAsset.GetProperty("id").GetInt64() > 0 &&
+                    Regex.IsMatch(md, "^sha256:[a-fA-F0-9]{64}$") && manifestAsset.GetProperty("id").GetInt64() > 0)
+                {
+                    patchAssetId = patchAsset.GetProperty("id").GetInt64();
+                    patchDigest = pd[7..].ToLowerInvariant();
+                    manifestAssetId = manifestAsset.GetProperty("id").GetInt64();
+                    manifestDigest = md[7..].ToLowerInvariant();
+                }
+            }
+            if (selected is null || ReleaseUpdates.IsNewer(selected.Version, "", new(version, "")))
+                selected = new(version, asset.GetProperty("id").GetInt64(), digest[7..].ToLowerInvariant(), patchAssetId, patchDigest, manifestAssetId, manifestDigest);
         }
         return selected;
     }
@@ -46,14 +66,12 @@ public static class ManagerUpdates
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return Select(json.RootElement, current, allowPrerelease);
     }
-    public static async Task<string> Download(ManagerPaths paths, ManagerUpdate update, IProgress<(long Downloaded, long? Total)>? progress = null)
+    private static async Task DownloadAssetAsync(long assetId, string destination, string expectedDigest, IProgress<(long Downloaded, long? Total)>? progress = null)
     {
-        var directory = SafeFiles.Child(paths.Data, "ManagerUpdates/" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory); var file = SafeFiles.Child(directory, "RoBIM-Manager-Setup.exe");
-        using var response = await PublicRequest(Repository + "/releases/assets/" + update.AssetId, "application/octet-stream");
+        using var response = await PublicRequest(Repository + "/releases/assets/" + assetId, "application/octet-stream");
         var total = response.Content.Headers.ContentLength;
         await using (var input = await response.Content.ReadAsStreamAsync())
-        await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             var buffer = new byte[65536];
             long downloaded = 0;
@@ -65,7 +83,42 @@ public static class ManagerUpdates
                 progress?.Report((downloaded, total));
             }
         }
-        if (!string.Equals(SafeFiles.Hash(file), update.Digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("Manager 업데이트 파일 검증에 실패했습니다. 기존 버전을 유지합니다.");
+        if (!string.Equals(SafeFiles.Hash(destination), expectedDigest, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Manager 업데이트 파일 검증에 실패했습니다. 기존 버전을 유지합니다.");
+    }
+    private static bool CanUseAppPatch(ManagerUpdate update)
+    {
+        if (update.PatchAssetId <= 0 || update.PatchManifestAssetId <= 0) return false;
+        var processDir = Path.GetDirectoryName(Environment.ProcessPath ?? "");
+        return !string.IsNullOrWhiteSpace(processDir) && File.Exists(Path.Combine(processDir, "RoBIM.Manager.dll"));
+    }
+    public static async Task<string> Download(ManagerPaths paths, ManagerUpdate update, IProgress<(long Downloaded, long? Total)>? progress = null)
+    {
+        var directory = SafeFiles.Child(paths.Data, "ManagerUpdates/" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        if (CanUseAppPatch(update))
+        {
+            try
+            {
+                var manifestFile = SafeFiles.Child(directory, "RoBIM-Manager-AppPatch.json");
+                await DownloadAssetAsync(update.PatchManifestAssetId, manifestFile, update.PatchManifestDigest);
+                var manifest = JsonSerializer.Deserialize<ManagerPatchManifest>(File.ReadAllText(manifestFile), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var currentRuntime = Environment.Version.ToString();
+                if (manifest is { SchemaVersion: 1, Files: not null } &&
+                    string.Equals(manifest.RuntimeVersion, currentRuntime, StringComparison.OrdinalIgnoreCase))
+                {
+                    var patchFile = SafeFiles.Child(directory, "RoBIM-Manager-AppPatch.zip");
+                    await DownloadAssetAsync(update.PatchAssetId, patchFile, update.PatchDigest, progress);
+                    return patchFile;
+                }
+            }
+            catch
+            {
+                // Fall back to full Setup installer on patch manifest mismatch or transient error.
+            }
+        }
+        var file = SafeFiles.Child(directory, "RoBIM-Manager-Setup.exe");
+        await DownloadAssetAsync(update.AssetId, file, update.Digest, progress);
         return file;
     }
     public static bool NativeInstallation(string directory)
@@ -84,12 +137,32 @@ public static class ManagerUpdates
         if (!Path.GetFullPath(installer).StartsWith(expected, StringComparison.OrdinalIgnoreCase)) throw new IOException("업데이트 경로 오류");
         SafeFiles.NoLinks(installer);
         if (!string.Equals(SafeFiles.Hash(installer), digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("Manager 업데이트 검증 실패");
-        var helper = SafeFiles.Child(staging, "RoBIM.Manager.Update.exe");
-        File.Copy(Environment.ProcessPath!, helper, false);
+        var isPatch = string.Equals(Path.GetFileName(installer), "RoBIM-Manager-AppPatch.zip", StringComparison.OrdinalIgnoreCase);
+        string helper;
+        if (File.Exists(Path.Combine(directory, "RoBIM.Manager.dll")))
+        {
+            var updaterDir = SafeFiles.Child(staging, "updater");
+            Directory.CreateDirectory(updaterDir);
+            foreach (var name in new[] { "RoBIM.Manager.exe", "RoBIM.Manager.dll", "Manager.Core.dll", "RoBIM.Manager.runtimeconfig.json", "RoBIM.Manager.deps.json", "YamlDotNet.dll" })
+            {
+                var src = Path.Combine(directory, name);
+                if (File.Exists(src)) File.Copy(src, Path.Combine(updaterDir, name), overwrite: true);
+            }
+            helper = Path.Combine(updaterDir, "RoBIM.Manager.exe");
+            File.Copy(Environment.ProcessPath!, Path.Combine(updaterDir, "RoBIM.Manager.Update.exe"), overwrite: true);
+            helper = Path.Combine(updaterDir, "RoBIM.Manager.Update.exe");
+        }
+        else
+        {
+            helper = SafeFiles.Child(staging, "RoBIM.Manager.Update.exe");
+            File.Copy(Environment.ProcessPath!, helper, false);
+        }
         var requestFile = SafeFiles.Child(staging, "request.json");
         using var parent = Process.GetCurrentProcess();
-        File.WriteAllText(requestFile, JsonSerializer.Serialize(new ManagerUpdateRequest(installer,digest,directory,parent.Id,parent.StartTime.ToUniversalTime().Ticks)));
+        File.WriteAllText(requestFile, JsonSerializer.Serialize(new ManagerUpdateRequest(installer, digest, directory, parent.Id, parent.StartTime.ToUniversalTime().Ticks)));
         var info = new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+        info.Environment["DOTNET_ROOT"] = directory;
+        info.Environment["DOTNET_ROOT(x64)"] = directory;
         info.ArgumentList.Add("--apply-manager-update"); info.ArgumentList.Add(requestFile);
         _ = Process.Start(info) ?? throw new IOException("Manager 업데이트를 시작하지 못했습니다.");
     }
@@ -100,8 +173,14 @@ public static class ManagerUpdates
         {
             SafeFiles.NoLinks(requestFile);
             request = JsonSerializer.Deserialize<ManagerUpdateRequest>(File.ReadAllText(requestFile)) ?? throw new IOException("업데이트 요청 오류");
-            var staging = Path.GetDirectoryName(Environment.ProcessPath!)!;
-            if (Path.GetFullPath(requestFile) != Path.Combine(staging,"request.json") || Path.GetFullPath(request.Installer) != Path.Combine(staging,"RoBIM-Manager-Setup.exe")) throw new IOException("업데이트 요청 경로 오류");
+            var exeDir = Path.GetDirectoryName(Environment.ProcessPath!)!;
+            var staging = Path.GetDirectoryName(requestFile)!;
+            var isPatch = string.Equals(Path.GetFileName(request.Installer), "RoBIM-Manager-AppPatch.zip", StringComparison.OrdinalIgnoreCase);
+            var expectedInstaller = Path.Combine(staging, isPatch ? "RoBIM-Manager-AppPatch.zip" : "RoBIM-Manager-Setup.exe");
+            if (Path.GetFullPath(requestFile) != Path.Combine(staging, "request.json") ||
+                Path.GetFullPath(request.Installer) != Path.GetFullPath(expectedInstaller) ||
+                (!exeDir.Equals(staging, StringComparison.OrdinalIgnoreCase) && !exeDir.Equals(Path.Combine(staging, "updater"), StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("업데이트 요청 경로 오류");
             if (!Regex.IsMatch(request.Digest,"^[a-f0-9]{64}$") || !NativeInstallation(request.Directory)) throw new IOException("업데이트 설치 기록 오류");
             try
             {
@@ -111,12 +190,39 @@ public static class ManagerUpdates
             }
             catch (ArgumentException) { }
             SafeFiles.NoLinks(request.Installer);
-            using var file = new FileStream(request.Installer, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (!string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)),request.Digest,StringComparison.OrdinalIgnoreCase)) throw new IOException("Manager 업데이트 파일 검증 실패");
-            var info = new ProcessStartInfo(request.Installer) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
-            foreach (var arg in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + request.Directory, "/LOG=" + Path.Combine(staging,"setup.log") }) info.ArgumentList.Add(arg);
-            using var setup = Process.Start(info) ?? throw new IOException("Manager 설치 시작 실패"); setup.WaitForExit();
-            if (setup.ExitCode != 0) throw new IOException("Manager 업데이트 설치 실패: " + setup.ExitCode);
+            using (var file = new FileStream(request.Installer, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (!string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)), request.Digest, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Manager 업데이트 파일 검증 실패");
+            }
+            if (isPatch)
+            {
+                var manifestPath = Path.Combine(staging, "RoBIM-Manager-AppPatch.json");
+                var manifest = JsonSerializer.Deserialize<ManagerPatchManifest>(File.ReadAllText(manifestPath), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                    ?? throw new IOException("Manager 패치 매니페스트 오류");
+                var extractDir = Path.Combine(staging, "patch-files");
+                SafeFiles.Extract(request.Installer, extractDir);
+                foreach (var pair in manifest.Files)
+                {
+                    var extractedFile = SafeFiles.Child(extractDir, pair.Key);
+                    if (!File.Exists(extractedFile) || !string.Equals(SafeFiles.Hash(extractedFile), pair.Value, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException($"Manager 패치 파일 검증 실패: {pair.Key}");
+                }
+                foreach (var pair in manifest.Files)
+                {
+                    var sourceFile = SafeFiles.Child(extractDir, pair.Key);
+                    var targetFile = SafeFiles.Child(request.Directory, pair.Key);
+                    Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
+                    File.Copy(sourceFile, targetFile, overwrite: true);
+                }
+            }
+            else
+            {
+                var info = new ProcessStartInfo(request.Installer) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+                foreach (var arg in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + request.Directory, "/LOG=" + Path.Combine(staging, "setup.log") }) info.ArgumentList.Add(arg);
+                using var setup = Process.Start(info) ?? throw new IOException("Manager 설치 시작 실패"); setup.WaitForExit();
+                if (setup.ExitCode != 0) throw new IOException("Manager 업데이트 설치 실패: " + setup.ExitCode);
+            }
             Process.Start(new ProcessStartInfo(Path.Combine(request.Directory,"RoBIM.Manager.exe")) { UseShellExecute = true });
             File.WriteAllText(Path.Combine(staging,"result.txt"),"applied"); return 0;
         }

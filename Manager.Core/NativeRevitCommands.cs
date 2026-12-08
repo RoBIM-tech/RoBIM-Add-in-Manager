@@ -233,6 +233,37 @@ public sealed class NativeRevitCommands(ManagerPaths paths, Func<RevitSession?>?
             if (NativeProtocol.Id(id) && Cached(id) is { } package) yield return package;
         }
     }
+    public bool ForgetCachedModule(string moduleId)
+    {
+        if (string.IsNullOrWhiteSpace(moduleId) || !NativeProtocol.Id(moduleId)) return false;
+        var desired = Desired();
+        if (desired is not null && desired.Modules.Any(m => m.Manifest.Id.Equals(moduleId, StringComparison.OrdinalIgnoreCase) && m.Selected.Length > 0))
+            return false;
+        var file = NativeProtocol.Child(Data, "catalog-" + moduleId + ".json");
+        if (!File.Exists(file)) return false;
+        string? cachedPath = null;
+        try { cachedPath = NativeProtocol.Read<NativeCatalogPackage>(file).Path; }
+        catch { }
+        File.Delete(file);
+        if (!string.IsNullOrWhiteSpace(cachedPath))
+        {
+            try
+            {
+                var prefix = Path.GetFullPath(NativeProtocol.Child(Data, "Catalog")) + Path.DirectorySeparatorChar;
+                var full = Path.GetFullPath(cachedPath);
+                if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && Directory.Exists(full))
+                {
+                    var parent = Directory.GetParent(full);
+                    if (parent is not null && parent.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        Directory.Delete(parent.FullName, recursive: true);
+                    else
+                        Directory.Delete(full, recursive: true);
+                }
+            }
+            catch { }
+        }
+        return true;
+    }
     public void InstallHost(string archive, string addinDirectory, Action? ensureHostClosed = null)
     {
         // A virtualized LocalAppData target can exist here but be missing in normally launched Revit.

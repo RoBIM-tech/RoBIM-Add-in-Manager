@@ -11,6 +11,7 @@ public sealed record ExtensionPackage(string Id, string Name, string Host, strin
 public sealed record ExtensionManifest(int SchemaVersion, ExtensionPackage[] Packages);
 public sealed record ExtensionRepository(string Repository, string Branch, ExtensionPackage[] Packages, string Recognition);
 public sealed class NoInstallablePackagesException(string message) : IOException(message);
+public sealed class RepositoryGoneException(string message) : IOException(message);
 public sealed record CatalogResult(IReadOnlyList<ExtensionRepository> Repositories, string[] Warnings);
 
 public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? requireChannel = null)
@@ -75,9 +76,11 @@ public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? require
             repo.EndsWith("/RoBIM-pyrevit-extension", StringComparison.OrdinalIgnoreCase))
             throw new NoInstallablePackagesException("pyRevit은 사용하지 않습니다. 저장소 이력만 보존합니다.");
         using var response = await GitHubSession.Request("/repos/" + repo);
-        if (response.StatusCode == HttpStatusCode.NotFound) throw new IOException("저장소를 찾을 수 없습니다. 주소와 계정·토큰의 저장소 접근 권한을 확인하십시오.");
+        if (response.StatusCode == HttpStatusCode.NotFound) throw new RepositoryGoneException("저장소가 삭제되었거나 존재하지 않습니다.");
         using var metadata = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var canonical = metadata.RootElement.GetProperty("full_name").GetString()!;
+        if (!string.Equals(canonical, repo, StringComparison.OrdinalIgnoreCase))
+            throw new RepositoryGoneException($"저장소가 '{canonical}'(으)로 이동/변경되었습니다.");
         var branch = metadata.RootElement.GetProperty("default_branch").GetString()!;
         RevitPackages.ValidateBranch(branch);
         using var manifest = await GitHubSession.Request("/repos/" + canonical + "/contents/robim-package.json?ref=" + Uri.EscapeDataString(branch));
@@ -136,14 +139,22 @@ public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? require
         var entries = Registered().Where(x => !x.Repository.Equals(repository.Repository, StringComparison.OrdinalIgnoreCase)).Append(repository).ToArray();
         var temp = FilePath + "." + Guid.NewGuid().ToString("N"); File.WriteAllText(temp, JsonSerializer.Serialize(entries, Json)); File.Move(temp, FilePath, true);
     }
-    public bool Unregister(string repository)
+    public bool Unregister(string repository, IEnumerable<string>? moduleIds = null)
     {
         if (string.IsNullOrWhiteSpace(repository)) return false;
         var canonical = RepositoryOwnership.Canonical(repository);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (moduleIds is not null)
+        {
+            foreach (var id in moduleIds) if (!string.IsNullOrWhiteSpace(id)) ids.Add(id);
+        }
         bool removed = false;
         if (File.Exists(FilePath))
         {
             var current = JsonSerializer.Deserialize<ExtensionRepository[]>(File.ReadAllText(FilePath), Json) ?? [];
+            foreach (var entry in current.Where(x => RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)))
+                foreach (var pkg in entry.Packages)
+                    if (!string.IsNullOrWhiteSpace(pkg.ModuleId)) ids.Add(pkg.ModuleId);
             var filtered = current.Where(x => !RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (filtered.Length != current.Length)
             {
@@ -152,7 +163,15 @@ public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? require
                 removed = true;
             }
         }
+        foreach (var cachedRepo in RepositoryDiscovery.Cached(paths).Where(x => RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)))
+            foreach (var pkg in cachedRepo.Packages)
+                if (!string.IsNullOrWhiteSpace(pkg.ModuleId)) ids.Add(pkg.ModuleId);
         if (RepositoryDiscovery.Forget(paths, canonical)) removed = true;
+        var nativeCommands = new NativeRevitCommands(paths);
+        foreach (var moduleId in ids)
+        {
+            if (nativeCommands.ForgetCachedModule(moduleId)) removed = true;
+        }
         return removed;
     }
     public async Task<CatalogResult> Discover()
