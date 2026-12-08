@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace RoBIM.Revit.Reload;
 
 public sealed record NativeCommand(string Id, string Title, string Description, string Tab, string Panel, string Assembly, string Type, string? Icon = null, string? SplitGroup = null, string? PulldownGroup = null, string? Availability = null, string? HelpUrl = null);
-public sealed record NativeModule(int SchemaVersion, string Id, string Version, string ReloadPolicy, NativeCommand[] Commands);
+public sealed record NativeModule(int SchemaVersion, string Id, string Version, string ReloadPolicy, NativeCommand[] Commands, bool AutoStart = false);
 public sealed record NativeModuleEntry(string Directory, NativeModule Manifest, string[] Selected, Dictionary<string, string> Hashes);
 public sealed record NativeTarget(int Pid, long StartTicks);
 public sealed record NativeRequest(int SchemaVersion, string Id, int TargetPid, long TargetStartTicks, bool ApplyRequested, NativeModuleEntry[] Modules, NativeTarget[]? Targets = null);
