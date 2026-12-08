@@ -1714,6 +1714,13 @@ public partial class Manager2Window : Window
         ghItem.Click += (_, _) => backend.OpenCardGitHubFromModern(card);
         menu.Items.Add(ghItem);
 
+        if (!card.Selected && card.Owner.Status.Tool.CustomPackage)
+        {
+            var removeRepoItem = new System.Windows.Controls.MenuItem { Header = "목록에서 삭제" };
+            removeRepoItem.Click += async (_, _) => await RunBusyActionAsync(() => backend.UnregisterCardRepositoryFromModernAsync(card), "목록에서 삭제");
+            menu.Items.Add(removeRepoItem);
+        }
+
         menu.PlacementTarget = anchor;
         menu.IsOpen = true;
     }
