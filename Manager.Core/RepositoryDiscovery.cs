@@ -69,6 +69,24 @@ public sealed class RepositoryDiscovery(ManagerPaths paths,
         try { return new RepositoryDiscovery(paths).Cache().Repositories; }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException) { return []; }
     }
+    public static bool Forget(ManagerPaths paths, string repository)
+    {
+        if (string.IsNullOrWhiteSpace(repository)) return false;
+        var canonical = RepositoryOwnership.Canonical(repository);
+        var discovery = new RepositoryDiscovery(paths);
+        if (!File.Exists(discovery.CachePath)) return false;
+        try
+        {
+            var cache = discovery.Cache();
+            var filteredRepos = cache.Repositories.Where(r => !RepositoryOwnership.Canonical(r.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var stamps = new Dictionary<string, string>(cache.Stamps, StringComparer.OrdinalIgnoreCase);
+            bool removedStamp = stamps.Remove(repository) | stamps.Remove(canonical);
+            if (filteredRepos.Length == cache.Repositories.Length && !removedStamp) return false;
+            Save(discovery.CachePath, new RepositoryDiscoveryCache(1, filteredRepos, stamps));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException) { return false; }
+    }
     public static bool Conflicts(ExtensionRepository entry, IEnumerable<ExtensionRepository> known)
     {
         foreach (var other in known.Where(r => !r.Repository.Equals(entry.Repository, StringComparison.OrdinalIgnoreCase)))

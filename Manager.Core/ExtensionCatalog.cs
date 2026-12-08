@@ -140,12 +140,20 @@ public sealed class ExtensionCatalog(ManagerPaths paths, Action<string>? require
     {
         if (string.IsNullOrWhiteSpace(repository)) return false;
         var canonical = RepositoryOwnership.Canonical(repository);
-        var current = Registered().ToArray();
-        var filtered = current.Where(x => !RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (filtered.Length == current.Length) return false;
-        Directory.CreateDirectory(paths.Data);
-        var temp = FilePath + "." + Guid.NewGuid().ToString("N"); File.WriteAllText(temp, JsonSerializer.Serialize(filtered, Json)); File.Move(temp, FilePath, true);
-        return true;
+        bool removed = false;
+        if (File.Exists(FilePath))
+        {
+            var current = JsonSerializer.Deserialize<ExtensionRepository[]>(File.ReadAllText(FilePath), Json) ?? [];
+            var filtered = current.Where(x => !RepositoryOwnership.Canonical(x.Repository).Equals(canonical, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (filtered.Length != current.Length)
+            {
+                Directory.CreateDirectory(paths.Data);
+                var temp = FilePath + "." + Guid.NewGuid().ToString("N"); File.WriteAllText(temp, JsonSerializer.Serialize(filtered, Json)); File.Move(temp, FilePath, true);
+                removed = true;
+            }
+        }
+        if (RepositoryDiscovery.Forget(paths, canonical)) removed = true;
+        return removed;
     }
     public async Task<CatalogResult> Discover()
     {
