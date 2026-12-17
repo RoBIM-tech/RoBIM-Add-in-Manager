@@ -177,8 +177,8 @@
           "folder": "RoBIM.Feature.SelectiveTransfer.bundle",
           "distribution": "release",
           "asset": "RoBIM.Feature.SelectiveTransfer-Revit2026.zip",
-          "description": "선택적 표준 전송",
-          "channel": "test",
+          "description": "다른 RVT 파일에서 작업 세트, 키 일람표, 뷰 템플릿, 뷰 필터, 선/치수/문자 스타일, 채우기 패턴, 제도 뷰 등을 선택해 현재 프로젝트로 가져옵니다.",
+          "channel": "stable",
           "moduleId": "selective-transfer",
           "commandId": "run"
         }
