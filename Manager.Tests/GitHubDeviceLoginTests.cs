@@ -13,6 +13,16 @@ internal static class GitHubDeviceLoginTests
             return new(HttpStatusCode.OK) { Content = new StringContent(responses[Requests.Count - 1], Encoding.UTF8, "application/json") };
         }
     }
+    private sealed class DelayedApproval(bool alwaysTimeout) : HttpMessageHandler
+    {
+        public int Polls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+        {
+            if (++Polls == 1 || alwaysTimeout) throw new TaskCanceledException();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(Polls == 2 ? """{"error":"authorization_pending"}""" : """{"access_token":"approved"}""") });
+        }
+    }
     private sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now = DateTimeOffset.UnixEpoch;
@@ -27,6 +37,19 @@ internal static class GitHubDeviceLoginTests
             try { action(); } catch (IOException ex) { Require(ex.Message.Contains(message) && !ex.Message.Contains("secret")); return; }
             throw new Exception("Expected login failure");
         }
+        test("DeviceApprovalSurvivesTimeoutAndPending", () =>
+        {
+            var handler = new DelayedApproval(false);
+            var login = new GitHubDeviceLogin(new HttpClient(handler), (_, _) => Task.CompletedTask);
+            Require(login.Complete(new("secret","code",new Uri("https://github.com/login/device"),900,5)).GetAwaiter().GetResult()=="approved" && handler.Polls==3);
+        });
+        test("DevicePollTimeoutIsNotUserCancellation", () =>
+        {
+            var handler = new DelayedApproval(true);
+            var login = new GitHubDeviceLogin(new HttpClient(handler), (_, _) => Task.CompletedTask);
+            Reject(() => login.Complete(new("secret","code",new Uri("https://github.com/login/device"),900,5)).GetAwaiter().GetResult(),"시간 초과");
+            Require(handler.Polls==3);
+        });
         test("DeviceLoginUsesHttpsWithoutGitAndRequestsTeamRepositoryScopes", () =>
         {
             var handler = new Handler(start); var login = new GitHubDeviceLogin(new HttpClient(handler));

@@ -80,16 +80,16 @@ public sealed class TeamAccess : IDisposable
             int started; lock (stateSync) started = generation;
             try
             {
-                var user = await identify();
+                var user = await LoginRecovery.Run("identity", identify);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(user.Login, "^[A-Za-z0-9-]{1,39}$")) throw new IOException("GitHub 계정명 오류");
                 var activeTeams = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var lookupFailed = false;
+                Exception? lookupError = null;
                 try
                 {
                     for (var page = 1; ; page++)
                     {
                         if (page > 100) throw new IOException("팀 목록이 너무 깁니다.");
-                        using var response = await request($"/user/teams?per_page=100&page={page}");
+                        using var response = await LoginRecovery.Run("teams", () => request($"/user/teams?per_page=100&page={page}"));
                         if (!response.IsSuccessStatusCode) throw new IOException("팀 목록 조회 실패");
                         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new IOException("팀 목록 형식 오류");
@@ -103,7 +103,7 @@ public sealed class TeamAccess : IDisposable
                             {
                                 var name = slug.GetString()!;
                                 if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]{1,100}$")) throw new IOException("팀 식별자 오류");
-                                using var membershipResponse = await request($"/orgs/{Organization}/teams/{name}/memberships/{user.Login}");
+                                using var membershipResponse = await LoginRecovery.Run("membership", () => request($"/orgs/{Organization}/teams/{name}/memberships/{user.Login}"));
                                 if (membershipResponse.StatusCode == System.Net.HttpStatusCode.NotFound) continue;
                                 if (!membershipResponse.IsSuccessStatusCode) throw new IOException("팀 구성원 조회 실패");
                                 using var membershipJson = JsonDocument.Parse(await membershipResponse.Content.ReadAsStringAsync());
@@ -115,16 +115,17 @@ public sealed class TeamAccess : IDisposable
                     }
                 }
                 catch (GitHubAuthenticationException) { throw; }
-                catch (Exception error) when (error is IOException or HttpRequestException or JsonException or OperationCanceledException) { lookupFailed = true; activeTeams.Clear(); }
+                catch (Exception error) when (error is IOException or HttpRequestException or JsonException or OperationCanceledException) { lookupError = error; activeTeams.Clear(); }
                 var role = activeTeams.Contains("robim-admin") ? "관리자" : activeTeams.Contains("robim-dev") ? "개발자" : activeTeams.Contains("robim-test") ? "TEST 사용자" : activeTeams.Count > 0 ? "일반 사용자" : "";
                 var test = activeTeams.Any(t => t.Equals("robim-admin", StringComparison.OrdinalIgnoreCase) || t.Equals("robim-dev", StringComparison.OrdinalIgnoreCase) || t.Equals("robim-test", StringComparison.OrdinalIgnoreCase));
-                result = new(activeTeams.Count > 0, user.Login, activeTeams.Count > 0 ? $"{role} · 정식" + (test ? " + TEST 사용 가능" : " 도구 사용 가능") : "RoBIM 팀의 활성 구성원만 사용할 수 있습니다. 팀 초대 수락·접근 권한을 확인하십시오.", test, role, activeTeams.Count > 0 ? AccountAccessState.Ready : lookupFailed ? AccountAccessState.RetryPending : AccountAccessState.TeamDenied);
-                if (activeTeams.Count == 0 && lookupFailed) result = result with { Detail = "저장된 계정 유지 · 팀 권한 조회를 자동 재시도합니다. 연결이 복구될 때까지 도구는 잠깁니다." };
+                result = new(activeTeams.Count > 0, user.Login, activeTeams.Count > 0 ? $"{role} · 정식" + (test ? " + TEST 사용 가능" : " 도구 사용 가능") : "GitHub 로그인 완료 · RoBIM 팀의 활성 구성원만 사용할 수 있습니다. 팀 초대 수락·접근 권한을 확인하십시오.", test, role, activeTeams.Count > 0 ? AccountAccessState.Ready : lookupError != null ? AccountAccessState.RetryPending : AccountAccessState.TeamDenied);
+                if (lookupError != null)
+                    result = result with { Detail = $"GitHub 로그인 완료 · 팀 권한 확인 대기 중. {LoginRecovery.Reason(lookupError)} · 자동 재시도합니다." };
             }
             catch (GitHubAuthenticationException error)
             { result = new(false, usesSavedIdentity ? GitHubSession.Current().Login : "", error.Message, State: AccountAccessState.ReauthenticationRequired); }
             catch (Exception error) when (error is IOException or HttpRequestException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException)
-            { result = new(false, usesSavedIdentity ? GitHubSession.Current().Login : "", "저장된 계정 유지 · GitHub 연결을 자동 재시도합니다. 연결이 복구될 때까지 도구는 잠깁니다.", State: AccountAccessState.RetryPending); }
+            { result = new(false, usesSavedIdentity ? GitHubSession.Current().Login : "", "저장된 계정 유지 · " + LoginRecovery.Reason(error) + " · 자동 재시도합니다.", State: AccountAccessState.RetryPending); }
             lock (stateSync)
                 if (started == generation) Volatile.Write(ref state, new(result, Stopwatch.GetTimestamp()));
             if (!result.Allowed) toolAccess?.Clear();

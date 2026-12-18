@@ -25,12 +25,12 @@ public sealed class GitHubDeviceLogin
         request.Headers.UserAgent.ParseAdd("RoBIM-Manager/1.0");
         request.Content = new FormUrlEncodedContent(fields);
         using var response = await client.SendAsync(request, cancellation);
-        if (!response.IsSuccessStatusCode) throw new IOException($"GitHub 로그인 연결에 실패했습니다 ({(int)response.StatusCode}). 잠시 후 다시 시도하십시오.");
+        if (!response.IsSuccessStatusCode) throw new LoginHttpError(response);
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
     }
     public async Task<GitHubDeviceCode> Begin(CancellationToken cancellation = default)
     {
-        using var json = await Post("/login/device/code", new() { ["client_id"] = ClientId, ["scope"] = "repo read:org" }, cancellation);
+        using var json = await LoginRecovery.Run("device-start", () => Post("/login/device/code", new() { ["client_id"] = ClientId, ["scope"] = "repo read:org" }, cancellation), cancellation);
         var root = json.RootElement;
         if (root.TryGetProperty("error", out _)) throw new IOException("GitHub 로그인 앱을 사용할 수 없습니다. 관리자에게 문의하십시오.");
         var uri = new Uri(root.GetProperty("verification_uri").GetString()!);
@@ -45,12 +45,25 @@ public sealed class GitHubDeviceLogin
     {
         var expires = time.GetUtcNow().AddSeconds(code.ExpiresIn);
         var interval = code.Interval;
+        var failures = 0;
         while (time.GetUtcNow() < expires)
         {
             await delay(TimeSpan.FromSeconds(interval), cancellation);
             if (time.GetUtcNow() >= expires) break;
-            using var json = await Post("/login/oauth/access_token", new() { ["client_id"] = ClientId, ["device_code"] = code.DeviceCode,
-                ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code" }, cancellation);
+            JsonDocument result;
+            try
+            {
+                result = await Post("/login/oauth/access_token", new() { ["client_id"] = ClientId, ["device_code"] = code.DeviceCode,
+                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code" }, cancellation);
+                failures = 0;
+            }
+            catch (Exception error) when (!cancellation.IsCancellationRequested && LoginRecovery.Transient(error))
+            {
+                LoginRecovery.Log("device-poll", error, ++failures);
+                if (failures >= 3) throw new IOException(LoginRecovery.Reason(error) + " · 다시 로그인하세요.", error);
+                continue; // Respect the server polling interval, including slow_down.
+            }
+            using var json = result;
             var root = json.RootElement;
             if (root.TryGetProperty("access_token", out var token))
             {

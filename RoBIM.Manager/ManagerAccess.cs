@@ -27,7 +27,7 @@ public sealed partial class ManagerBackend
         ApplyAccessState();
         accessTimer.Tick += async (_, _) =>
         {
-            if (checkingAccess || teamAccess is null || !sessionStarted) return;
+            if (busy || checkingAccess || teamAccess is null || !sessionStarted) return;
             if (teamAccess.Allowed && DateTimeOffset.UtcNow - lastAccountRefresh < TimeSpan.FromMinutes(2)) return;
             if (teamAccess.Result.State == AccountAccessState.ReauthenticationRequired) return;
             if (GitHubSession.Current().Login.Length == 0) return;
@@ -108,13 +108,13 @@ public sealed partial class ManagerBackend
     private void ApplyAccessState()
     {
         if (teamAccess is null) return;
-        BackendChanged?.Invoke();
         if (tray is not null) tray.Text = teamAccess.Allowed ? "RoBIM Manager · 팀 인증 완료" : "RoBIM Manager · 로그인/팀 인증 필요";
         if (!teamAccess.Allowed)
         {
             accountStatusText = teamAccess.Result.Detail;
             footerText = teamAccess.Result.Detail;
         }
+        BackendChanged?.Invoke();
     }
 
     private async Task RefreshAccount()

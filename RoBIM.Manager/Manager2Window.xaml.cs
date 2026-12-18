@@ -161,7 +161,7 @@ public partial class Manager2Window : Window
         LoginPrimaryBtn.IsEnabled = !busy;
         LoginSavedBtn.IsEnabled = !busy;
         LoginAutoLoginCheck.IsChecked = backend.AutoLoginChecked;
-        LoginMessageText.Text = busy ? "GitHub 로그인과 팀 권한을 확인하고 있습니다…" : backend.AccountSummaryText;
+        LoginMessageText.Text = backend.LoginProgress ?? (busy ? "GitHub 로그인과 팀 권한을 확인하고 있습니다…" : backend.AccountSummaryText);
         LoginVersionText.Text = $"Add-in Manager · v{backend.ManagerProductVersion}";
         LoginUpdateStatusText.Text = backend.ManagerUpdateStatusText;
         LoginUpdateCheckBtn.IsEnabled = !busy && !backend.IsCheckingManagerUpdate;
@@ -2034,14 +2034,23 @@ public partial class Manager2Window : Window
             openBtn.Click += (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(code.VerificationUri.AbsoluteUri) { UseShellExecute = true });
             root.Children.Add(openBtn);
 
-            root.Children.Add(new TextBlock
+            var pollingStatus = new TextBlock
             {
-                Text = "인증이 끝나면 자동으로 계속합니다. 만료·철회되면 다시 로그인하세요.",
+                Text = "브라우저 승인 결과를 기다리고 있습니다. 승인 후 이 창은 자동으로 닫힙니다.",
                 FontSize = 12,
                 Foreground = new SolidColorBrush(WpfColor.FromRgb(71, 85, 105)),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 14, 0, 14)
-            });
+            };
+            root.Children.Add(pollingStatus);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var ticker = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            ticker.Tick += (_, _) =>
+            {
+                var seconds = (int)elapsed.Elapsed.TotalSeconds;
+                pollingStatus.Text = $"GitHub 승인 결과 확인 중 · {seconds}초 경과. " +
+                    (seconds < 30 ? "이 창은 자동으로 닫힙니다." : "브라우저에서 이 창의 코드로 승인했는지 확인하세요.");
+            };
 
             var cancelBtn = new WpfButton
             {
@@ -2054,15 +2063,16 @@ public partial class Manager2Window : Window
             root.Children.Add(cancelBtn);
 
             dialog.Content = root;
-            dialog.Closing += (_, _) => cancellation.Cancel();
+            dialog.Closing += (_, _) => { ticker.Stop(); cancellation.Cancel(); };
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             dialog.Loaded += async (_, _) =>
             {
                 try
                 {
+                    ticker.Start();
                     await completeLogin();
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
                 catch (Exception ex) { failure = ex; }
                 finally
                 {

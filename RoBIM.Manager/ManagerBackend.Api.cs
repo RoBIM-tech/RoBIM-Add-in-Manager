@@ -290,8 +290,12 @@ public sealed partial class ManagerBackend
         await Run("GitHub 로그인", async () =>
         {
             teamAccess?.Lock();
-            await LoginGitHub();
-            await RefreshAccountAndCatalog();
+            try
+            {
+                await LoginGitHub();
+                await RefreshAccountAndCatalog();
+            }
+            finally { loginProgress = null; }
         }, requiresAccess: false);
         BackendChanged?.Invoke();
     }

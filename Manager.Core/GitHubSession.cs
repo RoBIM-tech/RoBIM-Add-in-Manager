@@ -65,9 +65,22 @@ public static class GitHubSession
         if (credential.Length > 2000 || !System.Text.RegularExpressions.Regex.IsMatch(credential, "^[A-Za-z0-9_-]+$"))
             throw new IOException("토큰 형식이 올바르지 않습니다. GitHub에서 발급한 토큰을 확인하십시오.");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        var loginRequest = relative == "/user" || relative.StartsWith("/user/teams?", StringComparison.Ordinal)
+            || relative.Contains("/memberships/", StringComparison.Ordinal);
+        using var deadline = loginRequest ? new CancellationTokenSource(TimeSpan.FromSeconds(12)) : null;
+        var response = await Client.SendAsync(request,
+            loginRequest ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead,
+            deadline?.Token ?? CancellationToken.None);
         if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
-        { var code = (int)response.StatusCode; response.Dispose(); if (code == 401) throw new GitHubAuthenticationException("GitHub 인증이 만료되거나 철회됐습니다. 다시 로그인하십시오."); throw new IOException($"GitHub 접근 실패 ({code}). 계정·토큰 권한 또는 API 제한을 확인하십시오."); }
+        {
+            using (response)
+            {
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                    throw new GitHubAuthenticationException("GitHub 인증이 만료되거나 철회됐습니다. 다시 로그인하십시오.");
+                if (loginRequest) throw new LoginHttpError(response);
+                throw new IOException($"GitHub 접근 실패 ({(int)response.StatusCode}). 계정·토큰 권한 또는 API 제한을 확인하십시오.");
+            }
+        }
         return response;
     }
     private static async Task<string> Login(string token)
@@ -94,7 +107,7 @@ public static class GitHubSession
     }
     public static async Task<GitHubIdentity> UseDeviceToken(string token, CancellationToken cancellation = default)
     {
-        var login = await Login(token);
+        var login = await LoginRecovery.Run("device-user", () => Login(token), cancellation);
         cancellation.ThrowIfCancellationRequested();
         WindowsTokenStore.Save(login, token); Save(new("Device", login)); return new(login, "Device");
     }
