@@ -19,6 +19,27 @@ public sealed record ReleaseChannels(ReleaseOffer? Stable, ReleaseOffer? Test, s
 // Metadata only. This service never downloads or prepares an install payload.
 public static class ReleaseUpdates
 {
+    public static ExtensionRepository[] Targets(IEnumerable<ExtensionRepository> repositories, string? host)
+    {
+        if (host is not (null or "revit" or "autocad")) throw new ArgumentException("지원하지 않는 프로그램입니다.", nameof(host));
+        return repositories.GroupBy(r => r.Repository, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First() with { Packages = group.SelectMany(r => r.Packages)
+                .Where(p => host == null || p.Host == host).DistinctBy(p => p.Id).ToArray() })
+            .Where(r => r.Packages.Length > 0).ToArray();
+    }
+
+    public static async Task<JsonDocument> ReleaseList(ExtensionRepository repository,
+        Func<string, Task<HttpResponseMessage>>? request = null)
+    {
+        var route = "/repos/" + repository.Repository + "/releases?per_page=100";
+        using var response = await (request == null ? GitHubSession.Request(route) : request(route));
+        if (!response.IsSuccessStatusCode) throw new IOException($"배포 릴리스 조회 실패 ({(int)response.StatusCode})");
+        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        if (json.RootElement.ValueKind == JsonValueKind.Array) return json;
+        json.Dispose();
+        throw new IOException("GitHub 릴리스 목록 형식 오류");
+    }
+
     public static async Task<ReleaseOffer> Check(ExtensionRepository repository, ExtensionPackage package)
     {
         if (package.Distribution == "git")
@@ -30,17 +51,13 @@ public static class ReleaseUpdates
             if (!Regex.IsMatch(sha, "^[a-fA-F0-9]{40}$")) throw new IOException("소스 버전 정보 오류");
             return new(repository.Branch + "@" + sha[..12], package.Channel, Branch: repository.Branch);
         }
-        using var releases = await GitHubSession.Request("/repos/" + repository.Repository + "/releases?per_page=100");
-        if (!releases.IsSuccessStatusCode) throw new IOException("배포 릴리스 조회 실패");
-        using var json = JsonDocument.Parse(await releases.Content.ReadAsStringAsync());
+        using var json = await ReleaseList(repository);
         return Select(json.RootElement, package);
     }
     public static async Task<ReleaseChannels> CheckChannels(ExtensionRepository repository, ExtensionPackage package)
     {
         _ = ExtensionCatalog.ReleaseChannel(package, "stable");
-        using var response = await GitHubSession.Request("/repos/" + repository.Repository + "/releases?per_page=100");
-        if (!response.IsSuccessStatusCode) throw new IOException("배포 릴리스 조회 실패");
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var json = await ReleaseList(repository);
         return SelectChannels(json.RootElement, package);
     }
     public static ReleaseChannels SelectChannels(JsonElement releases, ExtensionPackage package)

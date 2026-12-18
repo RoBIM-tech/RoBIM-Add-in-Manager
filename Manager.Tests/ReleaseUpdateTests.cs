@@ -45,6 +45,39 @@ static class ReleaseUpdateTests
             var legacyStable = ReleaseUpdates.Select(stableOnly.RootElement, package with { Channel = "unknown" });
             require(legacyStable.AssetId == 1 && legacyStable.Channel == "stable", "Verified public release retained unknown channel");
         });
+        test("FastRefreshScopes31RepositoriesAndSharesChannelRequests", () =>
+        {
+            var repositories = Enumerable.Range(0,31).Select(i => new ExtensionRepository($"tools/repo{i}", "main",
+                [new ExtensionPackage($"tool{i}", "Tool", i < 24 ? "revit" : "autocad", ".", $"Tool{i}.bundle",
+                    "release", "tool.zip", Channel:"stable")], "test")).ToArray();
+            var repeated = repositories.Append(repositories[0]).ToArray();
+            require(ReleaseUpdates.Targets(repeated,"autocad").Length==7,"CAD scope");
+            require(ReleaseUpdates.Targets(repeated,null).Length==31,"Full scope");
+            var calls = new List<string>();
+            Task<HttpResponseMessage> Fetch(string route)
+            {
+                calls.Add(route);
+                var assets=new[]{new{name="tool.zip",id=3,size=100,digest="sha256:"+new string('b',64)}};
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(JsonSerializer.Serialize(new[] {
+                    new { draft=false, prerelease=true, tag_name="v0.3.0-test.1", assets },
+                    new { draft=false, prerelease=false, tag_name="v0.2.0", assets } })) });
+            }
+            foreach(var repo in ReleaseUpdates.Targets(repeated,"revit"))
+            {
+                using var list=ReleaseUpdates.ReleaseList(repo,Fetch).GetAwaiter().GetResult();
+                var channels=ReleaseUpdates.SelectChannels(list.RootElement,repo.Packages.Single());
+                require(channels.Stable?.Version=="v0.2.0" && channels.Test?.Version=="v0.3.0-test.1","Expected both channels");
+            }
+            require(calls.Count==24 && calls.Distinct().Count()==24 && calls.All(x=>x.EndsWith("/releases?per_page=100")), "Extra metadata requests");
+        });
+        test("QuickRefreshPreservesPackagesSharingOneRepository", () =>
+        {
+            var first=new ExtensionPackage("first","First","autocad",".","First.bundle","release","a.zip");
+            var second=first with { Id="second", Asset="b.zip" };
+            var a=new ExtensionRepository("user/tools","main",[first],"test");
+            var group=ReleaseUpdates.Targets([a,a with { Repository="User/Tools", Packages=[second] }],"autocad").Single();
+            require(group.Packages.Length==2 && ReleaseUpdates.Targets([a],"revit").Length==0,"Repository grouping lost packages");
+        });
         test("StableRepositoryAlsoDiscoversNewTestWithoutChangingDefault", () =>
         {
             using var document = JsonDocument.Parse(JsonSerializer.Serialize(new[] {

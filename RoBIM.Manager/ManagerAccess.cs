@@ -34,6 +34,8 @@ public sealed partial class ManagerBackend
             await RefreshAccount();
         };
         accessTimer.Start();
+        discoveryTimer.Tick += OnDiscoveryTick;
+        discoveryTimer.Start();
 
         trayMenu = new System.Windows.Forms.ContextMenuStrip();
         trayMenu.Items.Add("Manager 열기", null, (_, _) => OpenModernUiRequested?.Invoke());
@@ -69,6 +71,8 @@ public sealed partial class ManagerBackend
     private void DisposeAccess()
     {
         accessTimer.Stop();
+        discoveryTimer.Stop();
+        discoveryTimer.Tick -= OnDiscoveryTick;
         teamAccess?.Dispose();
         if (tray is not null)
         {

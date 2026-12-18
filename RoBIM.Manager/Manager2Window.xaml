@@ -250,7 +250,16 @@
                     <StackPanel x:Name="HeaderActions" DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button x:Name="HeaderLogsBtn" Content="작업 기록" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnShowLogsClicked"/>
                         <Button x:Name="HeaderManualReloadBtn" Content="Revit Reload" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnManualReloadClicked"/>
-                        <Button x:Name="HeaderRefreshBtn" Content="새로고침" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnRefreshClicked"/>
+                        <Button x:Name="HeaderRefreshBtn" Content="새로고침" Style="{StaticResource SecondaryButton}" Click="OnRefreshClicked"/>
+                        <Button x:Name="RefreshMenuBtn" Content="▾" ToolTip="새로고침 옵션" AutomationProperties.Name="새로고침 옵션"
+                                Style="{StaticResource SecondaryButton}" Padding="8,0" Margin="2,0,8,0" Click="OnRefreshMenu">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="빠른 새로고침 · 현재 프로그램 버전 확인" Click="OnRefreshClicked"/>
+                                    <MenuItem Header="전체 새로고침 · 새 저장소 및 모든 버전 확인" Click="OnFullRefreshClicked"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
                         <Button x:Name="HeaderBatchUpdateBtn" Content="일괄 업데이트" Style="{StaticResource PrimaryButton}" Click="OnBatchUpdateClicked"/>
                     </StackPanel>
                 </DockPanel>

@@ -96,7 +96,10 @@ public sealed class RepositoryDiscovery(ManagerPaths paths,
                     package.ModuleId.Length > 0 && p.ModuleId.Equals(package.ModuleId, StringComparison.OrdinalIgnoreCase)))) return true;
         return false;
     }
-    public async Task<CatalogResult> Refresh()
+    public Task<CatalogResult> Refresh() => Search(false);
+    public Task<CatalogResult> FindAdditions() => Search(true);
+
+    private async Task<CatalogResult> Search(bool additionsOnly)
     {
         var settings = Settings(); var warnings = new List<string>();
         RepositoryDiscoveryCache cache;
@@ -141,6 +144,10 @@ public sealed class RepositoryDiscovery(ManagerPaths paths,
             }
             catch (Exception ex) { warnings.Add(owner.Name + ": " + ex.Message); }
         }
+        // Background scans are read-only. Never remove or rewrite a registration during an install.
+        var existing = known.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (additionsOnly)
+            foreach (var name in existing) candidates.Remove(name);
         var stamps = new Dictionary<string, string>(cache.Stamps, StringComparer.OrdinalIgnoreCase);
         using var gate = new SemaphoreSlim(4);
         var inspected = await Task.WhenAll(candidates.Select(async pair =>
@@ -168,6 +175,9 @@ public sealed class RepositoryDiscovery(ManagerPaths paths,
             }
             catch (Exception ex) { warnings.Add(result.Key + ": " + ex.Message); }
         }
+        if (additionsOnly)
+            return new(known.Values.Where(r => !existing.Contains(r.Repository)).ToArray(), warnings.ToArray());
+
         // Preserve entries on transient network/permission errors, but automatically remove
         // repositories that were deleted (404) or renamed/moved on GitHub when not installed.
         var bundledRepos = BundledCatalog.Read().Repositories.Select(r => r.Repository).ToHashSet(StringComparer.OrdinalIgnoreCase);
