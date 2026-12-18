@@ -461,6 +461,7 @@
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button x:Name="CheckManagerUpdateBtn" Content="Manager 업데이트 확인" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OnCheckManagerUpdate"/>
+                                    <Button x:Name="InstallManagerTestBtn" Content="TEST 설치" Style="{StaticResource SecondaryButton}" Visibility="Collapsed" Margin="0,0,8,0" Click="OnInstallManagerTest"/>
                                     <Button x:Name="InstallManagerUpdateBtn" Content="Manager 업데이트" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="OnInstallManagerUpdate"/>
                                 </StackPanel>
                                 <StackPanel>

@@ -76,7 +76,7 @@ public sealed partial class ManagerBackend
         allowPrereleaseChecked = value;
         if (preview) return;
         new AccountPreferences(automaticLoginChecked, managerAutoUpdateChecked, allowPrereleaseChecked).Save(paths);
-        manuallyCheckedManagerUpdate = null;
+        manuallyCheckedManagerUpdate = optionalManagerTest = null;
         pendingManagerUpdate = null;
         managerUpdateChecked = default;
         _ = CheckManagerUpdateFromModernAsync();
@@ -109,16 +109,23 @@ public sealed partial class ManagerBackend
         }
     }
 
-    internal async Task InstallManagerUpdateFromModernAsync()
+    internal async Task InstallManagerUpdateFromModernAsync(bool test = false)
     {
-        await InstallManagerUpdateManually();
+        await InstallManagerUpdateManually(test);
         BackendChanged?.Invoke();
     }
 
     internal void ApplyReadyManagerUpdateNow()
     {
         if (pendingManagerUpdate is not { } pending || busy || disposed) return;
-        ManagerUpdates.Launch(paths, pending.Installer, pending.Offer.Digest);
+        try { ManagerUpdates.Launch(paths, pending.Installer, pending.Offer); }
+        catch
+        {
+            pendingManagerUpdate = null;
+            managerUpdateStatusText = "업데이트 파일을 다시 다운로드하세요.";
+            BackendChanged?.Invoke();
+            throw;
+        }
         CloseBackend();
     }
 
@@ -135,7 +142,10 @@ public sealed partial class ManagerBackend
 
     internal ReleaseOffer? GetUpdateOfferForCard(ButtonCard card) => card.Selected ? OfferFor(card) : null;
     internal bool HasUpdateForCard(ButtonCard card) => card.Selected && OfferFor(card) is not null;
-    internal bool HasTestOfferForCard(ButtonCard card) => CanUseTest && NewTestAvailable(card);
+    internal bool HasTestOfferForCard(ButtonCard card) => CanUseTest && RepositoryPermitted(card) && NewTestAvailable(card);
+    internal string? TestVersionForCard(ButtonCard card) => HasTestOfferForCard(card) ? ChannelOffer(card, "test")?.Version : null;
+    internal bool MatchesUpdateFilter(ButtonCard card) => AppearanceFor(card).Update ||
+        (card.Selected && card.SelectedChannel == "stable" && HasTestOfferForCard(card));
     internal int GetBatchUpdateCount(string hostKey) => hostKey is "revit" or "autocad" ? BatchPlan(hostKey).Length : 0;
     internal bool IsRepositoryPermitted(ButtonCard card) => RepositoryPermitted(card);
     internal (bool Update, bool Legacy, bool Enabled, string Message) GetCardAppearance(ButtonCard card)

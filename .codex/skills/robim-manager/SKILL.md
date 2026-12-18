@@ -314,3 +314,7 @@ Manager 1.1.4-test.2: 로그인 후 저장소별 권한 확인을 병렬 처리�
 ## 2.0.4 정식 · GitHub 로그인
 
 승인 후 대기는 device-poll, device-user, identity, teams, membership 단계로 구분한다. login-diagnostics.log의 단계와 상태를 확인하고 인증 코드나 토큰은 수집하지 않는다. 팀 확인 실패 시 도구 잠금을 유지한다.
+
+## 2.0.5-test.1 · 업데이트 검증 및 TEST 표시
+
+정식 설치의 선택 TEST는 수동 확인과 도구 업데이트 필터에 노출하고 일괄 업데이트와 구분한다. ZIP과 Setup의 해시를 구분하고 tests/test-manager-update-restart.ps1로 재시작을 확인한다. 2.0.4 계열의 기존 도우미가 실행되지 않으면 전체 Setup으로 갱신한다.

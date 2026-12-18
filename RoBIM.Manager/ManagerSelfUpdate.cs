@@ -5,7 +5,8 @@ namespace RoBIM.Manager;
 public sealed partial class ManagerBackend
 {
     private bool managerAutoUpdateChecked = true;
-    private ManagerUpdate? manuallyCheckedManagerUpdate;
+    private ManagerUpdate? manuallyCheckedManagerUpdate, optionalManagerTest;
+    internal string? OptionalManagerTestVersion => CanUseTest ? optionalManagerTest?.Version : null;
     private DateTimeOffset managerUpdateChecked;
     private bool checkingManagerUpdate;
     private (ManagerUpdate Offer, string Installer)? pendingManagerUpdate;
@@ -17,18 +18,22 @@ public sealed partial class ManagerBackend
         checkingManagerUpdate = true;
         try
         {
-            manuallyCheckedManagerUpdate = await ManagerUpdates.Check(ManagerProductVersion, AccountPreferences.Read(paths).AllowPrerelease);
+            manuallyCheckedManagerUpdate = optionalManagerTest = null;
+            (manuallyCheckedManagerUpdate, optionalManagerTest) = await ManagerUpdates.CheckManual(ManagerProductVersion, CanUseTest);
             managerUpdateStatusText = manuallyCheckedManagerUpdate is { } update
                 ? "Manager " + ManagerProductVersion + " → " + update.Version + " 업데이트 가능"
-                : "현재 Manager " + ManagerProductVersion + " · 최신 버전입니다.";
+                : "현재 Manager " + ManagerProductVersion + " · 새 정식 버전이 없습니다.";
+            if (OptionalManagerTestVersion is { } test)
+                managerUpdateStatusText += $" · TEST {test} 선택 설치 가능";
         }
         catch (Exception error) { managerUpdateStatusText = "Manager 업데이트 확인 실패 · " + error.Message; }
         finally { checkingManagerUpdate = false; }
     }
 
-    private async Task InstallManagerUpdateManually()
+    private async Task InstallManagerUpdateManually(bool test = false)
     {
-        if (preview || manuallyCheckedManagerUpdate is not { } update || busy || checkingManagerUpdate) return;
+        var selected = test ? (CanUseTest ? optionalManagerTest : null) : manuallyCheckedManagerUpdate;
+        if (preview || selected is not { } update || busy || checkingManagerUpdate) return;
         if (!ManagerUpdates.NativeInstallation(Path.GetDirectoryName(Environment.ProcessPath!)!))
         {
             OpenUrl("https://github.com/RoBIM-tech/RoBIM-Add-in-Manager/releases/tag/v" + update.Version);
@@ -70,7 +75,7 @@ public sealed partial class ManagerBackend
 
     private async Task CheckManagerUpdate(bool force = false)
     {
-        if (preview || busy || checkingManagerUpdate || disposed ||
+        if (preview || busy || checkingManagerUpdate || disposed || pendingManagerUpdate is not null ||
             (!force && !AccountPreferences.Read(paths).AutoUpdate)) return;
         checkingManagerUpdate = true;
         try
@@ -81,24 +86,23 @@ public sealed partial class ManagerBackend
                 managerUpdateStatusText = "Manager 자동 업데이트는 Setup으로 설치한 버전에서 사용할 수 있습니다.";
                 return;
             }
-            if (pendingManagerUpdate is null && (force || DateTimeOffset.UtcNow - managerUpdateChecked > TimeSpan.FromHours(6)))
+            if (force || DateTimeOffset.UtcNow - managerUpdateChecked > TimeSpan.FromHours(6))
             {
                 managerUpdateChecked = DateTimeOffset.UtcNow;
                 var offer = await ManagerUpdates.Check(ManagerProductVersion, AccountPreferences.Read(paths).AllowPrerelease);
-                if (offer is null) { managerUpdateStatusText = "Manager 최신 버전입니다."; return; }
+                if (offer is null) { if (OptionalManagerTestVersion is null) managerUpdateStatusText = "Manager 최신 버전입니다."; return; }
                 var failed = SafeFiles.Child(paths.Data, "ManagerUpdates/failed-digest.txt");
-                if (!force && File.Exists(failed) && File.ReadAllText(failed) == offer.Digest)
+                if (!force && File.Exists(failed) && new[] { offer.Digest, offer.PatchDigest }.Contains(File.ReadAllText(failed).Trim()))
                 {
                     managerUpdateStatusText = "이 Manager 업데이트의 이전 설치가 실패했습니다. 설치 로그를 확인하고 새 Setup으로 다시 설치하세요.";
                     return;
                 }
                 managerUpdateStatusText = "Manager " + offer.Version + " 업데이트를 다운로드하고 있습니다…";
                 var installer = await ManagerUpdates.Download(paths, offer);
-                pendingManagerUpdate = (offer, installer);
+                if (busy || disposed) return;
+                ManagerUpdates.Launch(paths, installer, offer);
+                CloseBackend();
             }
-            if (pendingManagerUpdate is not { } pending || busy || disposed) return;
-            ManagerUpdates.Launch(paths, pending.Installer, pending.Offer.Digest);
-            CloseBackend();
         }
         catch (Exception error)
         {
