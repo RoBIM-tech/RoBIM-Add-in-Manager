@@ -286,7 +286,12 @@ public partial class Manager2Window : Window
         var showBatch = currentNav == "tools" && currentHost is "revit" or "autocad" && backend.IsAccessAllowed;
         HeaderBatchUpdateBtn.Visibility = showBatch ? Visibility.Visible : Visibility.Collapsed;
         HeaderRefreshBtn.Visibility = currentNav is "tools" or "ribbon" or "loaders" ? Visibility.Visible : Visibility.Collapsed;
-        HeaderRefreshBtn.IsEnabled = !backend.IsBusy;
+        var scopedRefresh = (currentNav is "tools" or "ribbon") && (currentHost is "revit" or "autocad");
+        HeaderRefreshBtn.IsEnabled = !backend.IsBusy && (scopedRefresh || currentNav == "loaders");
+        HeaderRefreshBtn.ToolTip = scopedRefresh ? "빠른 새로고침 · 현재 프로그램의 정식 및 TEST 버전 확인" : "호스트 로더 확인";
+        HeaderRefreshBtn.Margin = new Thickness(0, 0, scopedRefresh ? 0 : 8, 0);
+        RefreshMenuBtn.Visibility = scopedRefresh ? Visibility.Visible : Visibility.Collapsed;
+        RefreshMenuBtn.IsEnabled = !backend.IsBusy;
         HeaderLogsBtn.IsEnabled = !backend.IsBusy;
         HeaderManualReloadBtn.Visibility = isProgramScoped && currentHost == "revit" && backend.IsAccessAllowed ? Visibility.Visible : Visibility.Collapsed;
         HeaderManualReloadBtn.IsEnabled = !backend.IsBusy;
@@ -2106,7 +2111,17 @@ public partial class Manager2Window : Window
     private void OnSelectNavLoaders(object sender, RoutedEventArgs e) { if (!ConfirmDiscardRibbonChanges()) return; currentNav = "loaders"; RefreshAllViews(); }
     private void OnSelectNavAccount(object sender, RoutedEventArgs e) { if (!ConfirmDiscardRibbonChanges()) return; currentNav = "account"; RefreshAllViews(); }
 
-    private async void OnRefreshClicked(object sender, RoutedEventArgs e)
+    private void OnRefreshMenu(object sender, RoutedEventArgs e)
+    {
+        var menu = RefreshMenuBtn.ContextMenu!;
+        menu.PlacementTarget = HeaderRefreshBtn;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private async void OnRefreshClicked(object sender, RoutedEventArgs e) => await RefreshView(false);
+    private async void OnFullRefreshClicked(object sender, RoutedEventArgs e) => await RefreshView(true);
+    private async Task RefreshView(bool full)
     {
         await RunBusyActionAsync(async () =>
         {
@@ -2117,7 +2132,7 @@ public partial class Manager2Window : Window
             }
             else
             {
-                await backend.RefreshAllAsync();
+                await backend.RefreshAllAsync(full ? null : currentHost);
                 if (currentNav == "ribbon" && !ribbonDirty) LoadRibbonState();
             }
         }, "새로고침");

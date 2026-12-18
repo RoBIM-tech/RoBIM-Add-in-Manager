@@ -12,8 +12,8 @@ AppId=RoBIM.AddinManager.Test
 AppId=RoBIM.AddinManager
 #endif
 AppName=RoBIM Add-in Manager
-AppVersion=2.0.5
-AppVerName=RoBIM Add-in Manager 2.0.5
+AppVersion=2.0.6-test.1
+AppVerName=RoBIM Add-in Manager 2.0.6-test.1
 AppPublisher=RoBIM
 AppPublisherURL=https://github.com/RoBIM-tech/RoBIM-Add-in-Manager
 DefaultDirName={localappdata}\Programs\RoBIM Manager
@@ -34,7 +34,7 @@ DisableDirPage=yes
 CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
-VersionInfoVersion=2.0.5.1
+VersionInfoVersion=2.0.6.1
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"

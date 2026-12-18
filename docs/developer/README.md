@@ -314,3 +314,7 @@ Manager 1.0.1 후보는 Manager 자체 업데이트에서 Revit/AutoCAD 종료�
 ManagerUpdates.VerifyDownload는 실제 파일명에 따라 GitHub의 Setup 또는 AppPatch SHA-256을 사용한다. 패치 목록은 시작과 적용 시 모두 검증한다. 자체 포함 런타임을 도우미 폴더에 복사한다. 빌드 후 tests/test-manager-update-restart.ps1로 임시 설치본의 모의 패치와 재시작을 검사한다.
 
 [2.0.5 정식 승격 검증 기록](STABLE_205.md)
+
+## 2.0.6-test.1 · 빠른 새로고침
+
+[빠른 새로고침의 범위와 성능 검증](QUICK_REFRESH.md)

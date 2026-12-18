@@ -32,6 +32,13 @@ internal static class RepositoryDiscoveryTests
             }
             bool duplicate=false;try{discovery.SaveSettings(new(1,false,[new("alice"),new("ALICE")]));}catch(IOException){duplicate=true;}Require(duplicate,"Case duplicate accepted");
         });
+        test("BackgroundDiscoveryOnlyProposesNewRepositories", () =>
+        {
+            var proposal = discovery.FindAdditions().GetAwaiter().GetResult();
+            Require(proposal.Repositories.Any(x=>x.Repository=="alice/One"),"New repository missed");
+            Require(!File.Exists(Path.Combine(paths.Data,"discovered-repositories.json")) &&
+                !File.Exists(Path.Combine(paths.Data,"extension-repositories.json")),"Background query wrote registry");
+        });
         test("DiscoveryFindsPersonalAndOrganizationWithoutBundledRegistration", () =>
         {
             var result=discovery.Refresh().GetAwaiter().GetResult();
@@ -45,7 +52,9 @@ internal static class RepositoryDiscoveryTests
         });
         test("DiscoveryUnchangedStampSkipsManifestAndDeduplicates", () =>
         {
-            int before=inspections;discovery.Refresh().GetAwaiter().GetResult();Require(inspections==before,"Unchanged manifests fetched again");
+            int before=inspections;
+            Require(discovery.FindAdditions().GetAwaiter().GetResult().Repositories.Count==0 && before==inspections,"Background discovery repeated registered inspections");
+            discovery.Refresh().GetAwaiter().GetResult();Require(inspections==before,"Unchanged manifests fetched again");
             Require(new ExtensionCatalog(paths).Registered().Count(x=>x.Repository=="alice/One")==1,"Duplicate card source");
         });
         test("DiscoveryPermissionFailurePreservesKnownAndSelection", () =>

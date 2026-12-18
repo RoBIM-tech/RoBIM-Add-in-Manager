@@ -19,6 +19,7 @@ public sealed partial class ManagerBackend
     {
         repositoryLookupCount++;
         var result = await Task.Run(() => new RepositoryDiscovery(paths).Refresh());
+        nextDiscovery = DateTimeOffset.UtcNow.AddHours(result.Warnings.Length == 0 ? 6 : 1);
         availablePackages.Clear();
         foreach (var repository in result.Repositories)
             foreach (var package in repository.Packages) availablePackages.Add(new PackageRow(repository, package));

@@ -156,7 +156,7 @@ public sealed partial class ManagerBackend
     internal bool IsLegacyNativeCard(ButtonCard card) => new NativeLegacyPackages(paths).Present(card.Owner.Status.Tool);
     internal bool IsCadHostConfigurable => productRows.FirstOrDefault(x => x.Status.Tool.Id == Catalog.Cad.Id) is { } cadRow && CadConfigurable(cadRow);
 
-    internal Task RefreshAllAsync() => RefreshWithUpdates();
+    internal Task RefreshAllAsync(string? host = null) => RefreshWithUpdates(host);
 
     internal async Task ToggleCardFromModernAsync(ButtonCard card, bool? installChoice = null, string? channel = null)
     {
