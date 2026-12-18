@@ -187,6 +187,8 @@ public partial class Manager2Window : Window
         var ready = backend.IsManagerUpdateReadyToRestart;
         var downloading = backend.IsCheckingManagerUpdate;
         var hasOffer = backend.HasPendingManagerUpdate;
+        InstallManagerTestBtn.Visibility = !ready && backend.OptionalManagerTestVersion != null ? Visibility.Visible : Visibility.Collapsed;
+        InstallManagerTestBtn.IsEnabled = !backend.IsBusy && !downloading;
         actionBtn.Visibility = (hasOffer || ready) ? Visibility.Visible : Visibility.Collapsed;
         actionBtn.IsEnabled = !backend.IsBusy && !downloading;
         actionBtn.Content = ready ? "지금 재시작" : downloading ? "다운로드 중…" : "Manager 업데이트";
@@ -328,12 +330,11 @@ public partial class Manager2Window : Window
         var filtered = backend.GetCardsForHost(currentHost).Where(c =>
         {
             var installed = c.Selected || c.Pending;
-            var appearance = backend.GetCardAppearance(c);
             if (toolFilter == "installed" && !installed) return false;
             if (toolFilter == "stable" && (!installed || c.SelectedChannel == "test")) return false;
             if (toolFilter == "test" && (!installed || c.SelectedChannel != "test")) return false;
             if (toolFilter == "uninstalled" && installed) return false;
-            if (toolFilter == "update" && !appearance.Update) return false;
+            if (toolFilter == "update" && !backend.MatchesUpdateFilter(c)) return false;
             return MatchesKoreanSearch(c.Title + " " + c.Description, query);
         });
 
@@ -341,7 +342,7 @@ public partial class Manager2Window : Window
         {
             1 => filtered.OrderBy(c => c.Title, StringComparer.CurrentCultureIgnoreCase).ToArray(),
             2 => filtered.OrderByDescending(c => c.Selected || c.Pending).ThenBy(c => c.Title, StringComparer.CurrentCultureIgnoreCase).ToArray(),
-            3 => filtered.OrderByDescending(c => backend.GetCardAppearance(c).Update).ThenBy(c => c.Title, StringComparer.CurrentCultureIgnoreCase).ToArray(),
+            3 => filtered.OrderByDescending(c => backend.MatchesUpdateFilter(c)).ThenBy(c => c.Title, StringComparer.CurrentCultureIgnoreCase).ToArray(),
             _ => filtered.ToArray()
         };
 
@@ -365,7 +366,8 @@ public partial class Manager2Window : Window
         var permitted = backend.IsRepositoryPermitted(card);
         var appearance = backend.GetCardAppearance(card);
         var isLegacy = backend.IsLegacyNativeCard(card);
-        var hasNewTest = backend.HasTestOfferForCard(card);
+        var testVersion = backend.TestVersionForCard(card);
+        var hasNewTest = testVersion is not null;
         var updateOffer = backend.GetUpdateOfferForCard(card);
         var hasUpdate = appearance.Update || updateOffer is not null;
 
@@ -373,7 +375,7 @@ public partial class Manager2Window : Window
             ? WpfColor.FromRgb(255, 255, 255)
             : !permitted
                 ? WpfColor.FromRgb(254, 242, 242)
-                : isLegacy || hasUpdate
+                : isLegacy || hasUpdate || (card.Selected && hasNewTest)
                     ? WpfColor.FromRgb(255, 251, 235)
                     : card.SelectedChannel == "test"
                         ? WpfColor.FromRgb(245, 243, 255)
@@ -382,7 +384,7 @@ public partial class Manager2Window : Window
             ? WpfColor.FromRgb(226, 232, 240)
             : !permitted
                 ? WpfColor.FromRgb(252, 165, 165)
-                : isLegacy || hasUpdate
+                : isLegacy || hasUpdate || (card.Selected && hasNewTest)
                     ? WpfColor.FromRgb(252, 211, 77)
                     : card.SelectedChannel == "test"
                         ? WpfColor.FromRgb(196, 181, 253)
@@ -432,10 +434,16 @@ public partial class Manager2Window : Window
 
         var badge = new Border { Background = new SolidColorBrush(badgeBg), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center };
         badge.Child = new TextBlock { Text = badgeLabel, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = new SolidColorBrush(badgeFg) };
-        DockPanel.SetDock(badge, Dock.Left);
+        if (card.Selected && hasNewTest)
+        {
+            DockPanel.SetDock(badge, Dock.Top);
+            badge.HorizontalAlignment = WpfHorizontalAlignment.Left;
+            badge.Margin = new Thickness(0, 0, 0, 6);
+        }
+        else DockPanel.SetDock(badge, Dock.Left);
         bottom.Children.Add(badge);
 
-        var btnStack = new StackPanel { Orientation = WpfOrientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
+        var btnStack = new WrapPanel { Orientation = WpfOrientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
         if (!permitted)
         {
             if (card.Selected)
@@ -481,7 +489,7 @@ public partial class Manager2Window : Window
             {
                 if (hasNewTest && card.SelectedChannel != "test")
                 {
-                    var testBtn = new WpfButton { Content = "TEST 설치", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 6, 0), FontSize = 12, IsEnabled = !backend.IsBusy };
+                    var testBtn = new WpfButton { Content = "TEST 설치", ToolTip = $"TEST {testVersion} 버전으로 전환", Style = (Style)FindResource("SecondaryButton"), Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 6, 0), FontSize = 12, IsEnabled = !backend.IsBusy };
                     testBtn.Click += async (_, _) => await RunBusyActionAsync(() => backend.ToggleCardFromModernAsync(card, true, "test"), "TEST 설치");
                     btnStack.Children.Add(testBtn);
                 }
@@ -499,6 +507,9 @@ public partial class Manager2Window : Window
 
         // Top header + description
         var body = new StackPanel();
+        if (card.Selected && hasNewTest)
+            body.Children.Add(new TextBlock { Text = $"TEST {testVersion} 업데이트 가능", FontSize = 12,
+                Foreground = new SolidColorBrush(WpfColor.FromRgb(109, 40, 217)), Margin = new Thickness(0, 0, 0, 5) });
         var topRow = new StackPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         var iconBox = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(WpfColor.FromRgb(241, 245, 249)), Margin = new Thickness(0, 0, 10, 0) };
         var bmp = LoadIconBitmap(card.Icon);
@@ -1771,7 +1782,8 @@ public partial class Manager2Window : Window
         var permitted = backend.IsRepositoryPermitted(card);
         var appearance = backend.GetCardAppearance(card);
         var isLegacy = backend.IsLegacyNativeCard(card);
-        var hasNewTest = backend.HasTestOfferForCard(card);
+        var testVersion = backend.TestVersionForCard(card);
+        var hasNewTest = testVersion is not null;
         var updateOffer = backend.GetUpdateOfferForCard(card);
         var hasUpdate = appearance.Update || updateOffer is not null;
 
@@ -1779,7 +1791,7 @@ public partial class Manager2Window : Window
             ? WpfColor.FromRgb(255, 255, 255)
             : !permitted
                 ? WpfColor.FromRgb(254, 242, 242)
-                : isLegacy || hasUpdate
+                : isLegacy || hasUpdate || (card.Selected && hasNewTest)
                     ? WpfColor.FromRgb(255, 251, 235)
                     : card.SelectedChannel == "test"
                         ? WpfColor.FromRgb(245, 243, 255)
@@ -1788,7 +1800,7 @@ public partial class Manager2Window : Window
             ? WpfColor.FromRgb(226, 232, 240)
             : !permitted
                 ? WpfColor.FromRgb(252, 165, 165)
-                : isLegacy || hasUpdate
+                : isLegacy || hasUpdate || (card.Selected && hasNewTest)
                     ? WpfColor.FromRgb(252, 211, 77)
                     : card.SelectedChannel == "test"
                         ? WpfColor.FromRgb(196, 181, 253)
@@ -1866,7 +1878,7 @@ public partial class Manager2Window : Window
                 {
                     if (hasNewTest && card.SelectedChannel != "test")
                     {
-                        var testBtn = new WpfButton { Content = "TEST 설치", Style = (Style)FindResource("SecondaryButton"), Margin = new Thickness(0, 0, 6, 0), IsEnabled = !backend.IsBusy };
+                        var testBtn = new WpfButton { Content = "TEST 설치", ToolTip = $"TEST {testVersion} 버전으로 전환", Style = (Style)FindResource("SecondaryButton"), Margin = new Thickness(0, 0, 6, 0), IsEnabled = !backend.IsBusy };
                         testBtn.Click += async (_, _) => { CardDetailOverlay.Visibility = Visibility.Collapsed; await RunBusyActionAsync(() => backend.ToggleCardFromModernAsync(card, true, "test"), "TEST 설치"); };
                         btnStack.Children.Add(testBtn);
                     }
@@ -2633,6 +2645,8 @@ public partial class Manager2Window : Window
     private void OnAccountOpenGitHub(object sender, RoutedEventArgs e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/RoBIM-tech") { UseShellExecute = true });
     private void OnAccountSignOut(object sender, RoutedEventArgs e) { backend.SignOutFromModern(); RefreshAllViews(); }
     private async void OnCheckManagerUpdate(object sender, RoutedEventArgs e) => await RunBusyActionAsync(() => backend.CheckManagerUpdateFromModernAsync(), "Manager 업데이트 확인");
+    private async void OnInstallManagerTest(object sender, RoutedEventArgs e) =>
+        await RunBusyActionAsync(() => backend.InstallManagerUpdateFromModernAsync(test: true), "Manager TEST 설치");
     private async void OnInstallManagerUpdate(object sender, RoutedEventArgs e)
     {
         if (backend.IsManagerUpdateReadyToRestart)

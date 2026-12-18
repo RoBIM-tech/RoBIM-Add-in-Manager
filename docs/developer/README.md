@@ -308,3 +308,9 @@ Manager 1.0.1 후보는 Manager 자체 업데이트에서 Revit/AutoCAD 종료�
 ## 2.0.4 정식 · GitHub 로그인
 
 [정식 승격 검증 기록](STABLE_204.md)과 [GitHub 승인 및 팀 권한 확인](TEAM_ACCESS.md)에서 재시도와 진단 기록을 설명합니다.
+
+## 2.0.5 정식 · 업데이트 검증 및 TEST 표시
+
+ManagerUpdates.VerifyDownload는 실제 파일명에 따라 GitHub의 Setup 또는 AppPatch SHA-256을 사용한다. 패치 목록은 시작과 적용 시 모두 검증한다. 자체 포함 런타임을 도우미 폴더에 복사한다. 빌드 후 tests/test-manager-update-restart.ps1로 임시 설치본의 모의 패치와 재시작을 검사한다.
+
+[2.0.5 정식 승격 검증 기록](STABLE_205.md)
