@@ -311,6 +311,6 @@ Manager 1.1.4-test.2: 로그인 후 저장소별 권한 확인을 병렬 처리�
 2026-11-18 Manager 1.1.7-test.1: 동봉 CAD 로더 설치본의 버전 비교 불가를 개선하여 최신 정식/TEST 릴리즈로의 정상 업데이트를 지원합니다.
 
 
-## 2.0.4-test.2 · GitHub 로그인
+## 2.0.4 정식 · GitHub 로그인
 
 승인 후 대기는 device-poll, device-user, identity, teams, membership 단계로 구분한다. login-diagnostics.log의 단계와 상태를 확인하고 인증 코드나 토큰은 수집하지 않는다. 팀 확인 실패 시 도구 잠금을 유지한다.

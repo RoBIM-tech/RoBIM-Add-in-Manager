@@ -12,8 +12,8 @@ AppId=RoBIM.AddinManager.Test
 AppId=RoBIM.AddinManager
 #endif
 AppName=RoBIM Add-in Manager
-AppVersion=2.0.4-test.2
-AppVerName=RoBIM Add-in Manager 2.0.4-test.2
+AppVersion=2.0.4
+AppVerName=RoBIM Add-in Manager 2.0.4
 AppPublisher=RoBIM
 AppPublisherURL=https://github.com/RoBIM-tech/RoBIM-Add-in-Manager
 DefaultDirName={localappdata}\Programs\RoBIM Manager
