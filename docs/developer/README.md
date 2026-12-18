@@ -315,6 +315,6 @@ ManagerUpdates.VerifyDownload는 실제 파일명에 따라 GitHub의 Setup 또�
 
 [2.0.5 정식 승격 검증 기록](STABLE_205.md)
 
-## 2.0.6-test.1 · 빠른 새로고침
+## 2.0.6 정식 · 빠른 새로고침
 
 [빠른 새로고침의 범위와 성능 검증](QUICK_REFRESH.md)
