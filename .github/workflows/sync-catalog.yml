@@ -1,0 +1,65 @@
+name: sync-catalog
+
+on:
+  schedule:
+    # Weekly Monday 09:00 KST (00:00 UTC)
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+    inputs:
+      include_test:
+        description: 'Include TEST-channel packages in catalog/modules.json'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate catalog from robim-addon repositories
+        env:
+          GH_TOKEN: ${{ secrets.ROBIM_CATALOG_SYNC_TOKEN || github.token }}
+        run: |
+          ARGS="--org RoBIM-tech --topic robim-addon --write"
+          if [ "${{ inputs.include_test }}" = "true" ]; then
+            ARGS="$ARGS --include-test"
+          fi
+          python scripts/sync_catalog.py $ARGS
+
+      - name: Validate generated catalog
+        run: python scripts/validate_registration.py
+
+      - name: Open or update catalog sync PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet catalog/modules.json; then
+            echo "No catalog changes."
+            exit 0
+          fi
+          BRANCH="chore/sync-catalog"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add catalog/modules.json
+          git commit -m "chore(catalog): sync modules.json from robim-package.json SSOT"
+          git push --force origin "$BRANCH"
+          if gh pr view "$BRANCH" >/dev/null 2>&1; then
+            echo "PR already exists and branch was updated."
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "chore(catalog): sync modules.json" \
+              --body "Auto-generated from each \`robim-addon\` repository's \`main/robim-package.json\`."
+          fi
