@@ -199,7 +199,7 @@
           "distribution": "release",
           "asset": "RoBIM.Feature.SheetViewPlacement-Revit2026.zip",
           "description": "시트 뷰 배치",
-          "channel": "test",
+          "channel": "stable",
           "moduleId": "sheet-view-placement",
           "commandId": "run"
         }
@@ -220,7 +220,7 @@
           "distribution": "release",
           "asset": "RoBIM.Feature.GridLevel2dCopy-Revit2026.zip",
           "description": "그리드·레벨 2D 복사",
-          "channel": "test",
+          "channel": "stable",
           "moduleId": "grid-level-2d-copy",
           "commandId": "run"
         }
